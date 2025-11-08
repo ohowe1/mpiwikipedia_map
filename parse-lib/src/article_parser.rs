@@ -1,5 +1,3 @@
-pub mod pool;
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
@@ -40,8 +38,8 @@ enum PageState {
 }
 
 pub struct ArticleParser {
-    content_pages: Vec<ContentPage>,
-    redirects: HashMap<u64, u64>,
+    pub content_pages: Vec<ContentPage>,
+    pub redirects: HashMap<u64, u64>,
 
     read_buffer: Vec<u8>,
 }
@@ -57,14 +55,6 @@ impl ArticleParser {
             redirects: HashMap::new(),
             read_buffer: Vec::with_capacity(Self::BUFFER_SIZE),
         }
-    }
-
-    pub fn content_pages(&self) -> &Vec<ContentPage> {
-        &self.content_pages
-    }
-
-    pub fn redirects(&self) -> &HashMap<u64, u64> {
-        &self.redirects
     }
 
     fn get_title_hash(title: &str) -> u64 {
@@ -94,12 +84,14 @@ impl ArticleParser {
     where F: Fn(u64, Option<u64>) {
         let mut reader = Reader::from_reader(content);
         reader.config_mut().allow_unmatched_ends = true;
+        
+        debug!("starting at position {}", reader.buffer_position());
 
         // no need to update ever if there is no progress_callback
         let mut last_update: Option<u64> = if progress_callback.is_some() { Some(0) } else { None };
         loop {
             if let Some(read_until) = read_until {
-                if reader.buffer_position() > read_until {
+                if reader.buffer_position() >= read_until {
                     break;
                 }
             }

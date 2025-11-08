@@ -1,30 +1,132 @@
-use std::io::Write;
-use std::thread;
-use log::debug;
-use parse_lib::article_parser::{pool};
+use std::io::{BufReader, Seek, SeekFrom, Write};
+use std::{fs};
+use std::fs::File;
+use log::{debug, info};
+use mpi::traits::*;
+use parse_lib::article_parser::ContentPage;
+
+fn get_file_len(file_path: &str) -> Option<u64> {
+    match fs::metadata(file_path) {
+        Ok(metadata) => {
+            Option::from(metadata.len())
+        }
+        Err(_) => {
+            None
+        }
+    }
+}
 
 fn main() {
     env_logger::init();
-    let path = "data/enwiki-latest-pages-articles-multistream.xml";
+    let path = "../wikipedia_map/data/a.xml";
 
-    let (content_pages, redirects) = read_wikipedia_xml(path);
-    debug!("Done. Writing to file.");
+    let universe = mpi::initialize().unwrap();
 
-    std::fs::write("../../parsed/content_pages.data", bincode::serialize(&content_pages).unwrap()).expect("Unable to write content pages file");
-    std::fs::write("../../parsed/redirects.data", bincode::serialize(&redirects).unwrap()).expect("Unable to write redirects file");
+    let world = universe.world();
 
-    to_graph_csv("graph.csv", &content_pages);
-}
+    let rank = world.rank();
+    let root_rank = 0;
 
-fn read_wikipedia_xml(file_path: &str) -> (Vec<parse_lib::article_parser::ContentPage>, std::collections::HashMap<u64, u64>) {
-    let threads = (thread::available_parallelism().unwrap().get() - 1) as u64;
-    debug!("Running on {} threads", threads);
+    debug!("Process {} of {} starting", rank, world.size());
+
+    let mut assigned_range = vec![0u64, 0u64];
+    if rank == root_rank {
+        debug!("Scattering...");
+        let file_len = get_file_len(path).expect("could not get file length");
+        let world_size = world.size();
+
+        let chunk_size = file_len / world_size as u64;
+        let chunks: Vec<u64> = (0..world_size).flat_map(|i| {
+            vec![i as u64 * chunk_size, (i + 1) as u64 * chunk_size]
+        }).collect();
+
+        world.process_at_rank(root_rank).scatter_into_root(&chunks[..], &mut assigned_range[..]);
+        debug!("Scattered file ranges to {} processes, each ~{} bytes", world_size, chunk_size);
+    } else {
+        world.process_at_rank(root_rank).scatter_into(&mut assigned_range[..]);
+        debug!("Process {} assigned range {} - {}", rank, assigned_range[0], assigned_range[1]);
+    }
+
+    let mut reader = BufReader::new(File::open(path).unwrap());
+    // Seek parser to where this one starts
+    reader.seek(SeekFrom::Start(assigned_range[0])).expect("Failed to seek to parser start");
+
+    let mut parser = parse_lib::article_parser::ArticleParser::new();
+
+    debug!("Process {} starting parse", rank);
+    parser.parse_xml(&mut reader, Option::from(assigned_range[1] - assigned_range[0]), Some(move |progress: u64, total: Option<u64>| {
+        debug!("Parser {} of {} / {}", rank, progress, total.unwrap_or(0));
+    }));
+    debug!("Process {} finished parse: {} content pages, {} redirects", rank, parser.content_pages.len(), parser.redirects.len());
     
-    let (content_pages, redirects) = pool::process_file(file_path, threads);
-    
-    debug!("Read {} content pages and {} redirects", content_pages.len(), redirects.len());
-    
-    (content_pages, redirects)
+    if rank == root_rank {
+        let all_content_pages = &mut parser.content_pages;
+        let all_redirects = &mut parser.redirects;
+
+        for source_rank in 1..world.size() {
+            debug!("Waiting for content pages from process {}", source_rank);
+
+            let mut content_page_count: usize = 0;
+            world.process_at_rank(source_rank).receive_into(&mut content_page_count);
+            all_content_pages.reserve(content_page_count);
+            for _i in 0..content_page_count {
+                let mut title_hash: u64 = 0;
+                world.process_at_rank(source_rank).receive_into(&mut title_hash);
+                
+                let title_bytes = world.process_at_rank(source_rank).receive_vec::<u8>();
+                let title = String::from_utf8(title_bytes.0).expect("Invalid UTF-8 in title");
+
+                let links = world.process_at_rank(source_rank).receive_vec::<u64>().0;
+
+                all_content_pages.push(ContentPage {
+                    title_hash,
+                    title,
+                    links,
+                });
+            }
+
+            debug!("Received {} content pages from process {}", content_page_count, source_rank);
+            
+            let mut redirect_count: usize = 0;
+            world.process_at_rank(source_rank).receive_into(&mut redirect_count);
+            all_redirects.reserve(redirect_count);
+            for _i in 0..redirect_count {
+                let mut redir_from: u64 = 0;
+                world.process_at_rank(source_rank).receive_into(&mut redir_from);
+                let mut redir_to: u64 = 0;
+                world.process_at_rank(source_rank).receive_into(&mut redir_to);
+                all_redirects.insert(redir_from, redir_to);
+            }
+
+            debug!("Received {} redirects from process {}", redirect_count, source_rank);
+        }
+
+        debug!("Read {} content pages and {} redirects", all_content_pages.len(), all_redirects.len());
+
+        fs::write("content_pages.data", bincode::serialize(&all_content_pages).unwrap()).expect("Unable to write content pages file");
+        fs::write("redirects.data", bincode::serialize(&all_redirects).unwrap()).expect("Unable to write redirects file");
+    } else {
+        debug!("Process {} sending content pages", rank);
+        world.process_at_rank(root_rank).send(&parser.content_pages.len());
+        for page in parser.content_pages {
+            world.process_at_rank(root_rank).send(&page.title_hash);
+            world.process_at_rank(root_rank).send(page.title.as_bytes());
+
+            world.process_at_rank(root_rank).send(page.links.as_slice());
+        }
+
+        debug!("Process {} sent content pages", rank);
+        
+        world.process_at_rank(root_rank).send(&parser.redirects.len());
+        for (redir_from, redir_to) in parser.redirects {
+            world.process_at_rank(root_rank).send(&redir_from);
+            world.process_at_rank(root_rank).send(&redir_to);
+        }
+
+        debug!("Process {} sent redirects", rank);
+    }
+
+    // to_graph_csv("graph.csv", &content_pages);
 }
 
 fn to_graph_csv(csv_file: &str, content_pages: &[parse_lib::article_parser::ContentPage]) {

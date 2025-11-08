@@ -18,23 +18,23 @@ fn parse_xml_test() {
     
     // todo: make the explicit template thing not necessary?
     parser.parse_xml(&mut reader, None, None::<fn(u64, Option<u64>)>);
-    let title_to_hash: HashMap<String, u64> = HashMap::from_iter(parser.content_pages().iter().map(|page| (page.title.clone(), page.title_hash)));
+    let title_to_hash: HashMap<String, u64> = HashMap::from_iter(parser.content_pages.iter().map(|page| (page.title.clone(), page.title_hash)));
 
     // Content pages
-    assert_eq!(parser.content_pages().len(), 3);
+    assert_eq!(parser.content_pages.len(), 3);
     
-    assert_eq!(parser.content_pages()[0].title, "Article 1");
-    assert_eq!(parser.content_pages()[0].links, vec![title_to_hash["Article 2"], title_to_hash["Article 2"], title_to_hash["Article 3"]]);
+    assert_eq!(parser.content_pages[0].title, "Article 1");
+    assert_eq!(parser.content_pages[0].links, vec![title_to_hash["Article 2"], title_to_hash["Article 2"], title_to_hash["Article 3"]]);
 
-    assert_eq!(parser.content_pages()[1].title, "Article 2");
-    assert_eq!(parser.content_pages()[1].links, vec![title_to_hash["Article 1"]]);
+    assert_eq!(parser.content_pages[1].title, "Article 2");
+    assert_eq!(parser.content_pages[1].links, vec![title_to_hash["Article 1"]]);
 
-    assert_eq!(parser.content_pages()[2].title, "Article 3");
-    assert_eq!(parser.content_pages()[2].links, vec![]);
+    assert_eq!(parser.content_pages[2].title, "Article 3");
+    assert_eq!(parser.content_pages[2].links, vec![]);
     
     // Redirects
-    assert_eq!(parser.redirects().len(), 1);
-    assert_eq!(parser.redirects().values().next().unwrap().clone(), title_to_hash["Article 1"]);
+    assert_eq!(parser.redirects.len(), 1);
+    assert_eq!(parser.redirects.values().next().unwrap().clone(), title_to_hash["Article 1"]);
 }
 
 #[test]
@@ -52,12 +52,12 @@ fn parse_xml_bounded() {
     parser.parse_xml(&mut reader, Some(587), None::<fn(u64, Option<u64>)>);
 
     // Content pages
-    assert_eq!(parser.content_pages().len(), 2);
-    assert_eq!(parser.content_pages()[0].title, "Article 1");
-    assert_eq!(parser.content_pages()[0].links.len(), 3);
-    assert_eq!(parser.content_pages()[1].title, "Article 2");
-    assert_eq!(parser.content_pages()[1].links.len(), 1);
+    assert_eq!(parser.content_pages.len(), 2);
+    assert_eq!(parser.content_pages[0].title, "Article 1");
+    assert_eq!(parser.content_pages[0].links.len(), 3);
+    assert_eq!(parser.content_pages[1].title, "Article 2");
+    assert_eq!(parser.content_pages[1].links.len(), 1);
 
     // Redirects
-    assert_eq!(parser.redirects().len(), 0);
+    assert_eq!(parser.redirects.len(), 0);
 }
