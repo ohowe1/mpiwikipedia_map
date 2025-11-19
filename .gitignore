@@ -1,3 +1,4 @@
+*.data
 /parsed/
 /data/
 # Created by https://www.toptal.com/developers/gitignore/api/rust,jetbrains+all,macos,linux,windows,visualstudiocode

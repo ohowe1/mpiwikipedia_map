@@ -1,7 +1,7 @@
 use std::io::{BufReader, Seek, SeekFrom, Write};
-use std::{fs};
+use std::{env, fs};
 use std::fs::File;
-use log::{debug, info};
+use log::{debug};
 use mpi::traits::*;
 use parse_lib::article_parser::ContentPage;
 
@@ -18,7 +18,18 @@ fn get_file_len(file_path: &str) -> Option<u64> {
 
 fn main() {
     env_logger::init();
-    let path = "../wikipedia_map/data/a.xml";
+    // let path = "../wikipedia_map/data/a.xml";
+    let path;
+    match env::var("WIKIPEDIA_DUMP_PATH") {
+        Ok(val) => {
+            path = val;
+        }
+        Err(_) => {
+            panic!("WIKIPEDIA_DUMP_PATH environment variable not set");
+        }
+    }
+    debug!("Using Wikipedia dump path: {}", path);
+
 
     let universe = mpi::initialize().unwrap();
 
@@ -32,7 +43,7 @@ fn main() {
     let mut assigned_range = vec![0u64, 0u64];
     if rank == root_rank {
         debug!("Scattering...");
-        let file_len = get_file_len(path).expect("could not get file length");
+        let file_len = get_file_len(&path).expect("could not get file length");
         let world_size = world.size();
 
         let chunk_size = file_len / world_size as u64;
